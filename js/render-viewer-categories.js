@@ -480,11 +480,9 @@ ${hasNotes ? `<div class="${(allProps.length || hasCreds) ? 'mt-5' : ''}">
         targets.sort((a, b) => targetIds.indexOf(a.id) - targetIds.indexOf(b.id));
     }
     // Render against snapshot captured when run was saved (US-103).
-    const norm = steps => (steps || []).map(s => ({ action: s.action || '', expected: s.expected || '' }));
     const stepsOf = tc => (doc.runData?.snapshot?.[tc.id] || _liveCaseSteps(tc));
-    const isDrifted = tc => !!doc.runData?.snapshot?.[tc.id]
-        && JSON.stringify(norm(doc.runData.snapshot[tc.id])) !== JSON.stringify(norm(_liveCaseSteps(tc)));
-    const driftedCount = targets.filter(isDrifted).length;
+    const driftOf = tc => _caseDriftStatus(doc, tc, _liveCaseSteps(tc));
+    const driftedCount = targets.filter(tc => driftOf(tc).anyDrifted).length;
 
     let passCount = 0, failCount = 0, blockedCount = 0, untestedCount = 0;
 
@@ -613,7 +611,11 @@ ${!state.sharedView ? `<button type="button" id="btn-quick-add-tc" class="btn-s 
         const statusLabels = { pass: '<i class="fa-solid fa-check mr-1"></i>Pass', fail: '<i class="fa-solid fa-xmark mr-1"></i>Fail', blocked: '<i class="fa-solid fa-ban mr-1"></i>Blocked', untested: 'Untested' };
         targets.forEach(tc => {
         const steps = stepsOf(tc);
-        const drifted = isDrifted(tc);
+        const drift = driftOf(tc);
+        const drifted = drift.anyDrifted;
+        const rawMeta = doc.runData?.metaSnapshot?.[tc.id] ?? _liveCaseMeta(tc);
+        const tcPrecond = String(rawMeta?.precond || '').trim();
+        const tcTestData = String(rawMeta?.data || '').trim();
         const tcNote = results[tc.id]?.note || '';
         const caseOutcome = _runCaseOutcome(steps, results[tc.id]);
         const isOpen = hasPrior && openMap[tc.id] !== undefined ? openMap[tc.id] : true;
@@ -622,7 +624,7 @@ ${!state.sharedView ? `<button type="button" id="btn-quick-add-tc" class="btn-s 
 <div class="flex items-center gap-3">
 <span class="w-2 h-2 rounded-full shrink-0" style="background:var(--c-tc);"></span>
 <span class="font-medium text-sm" style="color:var(--tx);">${escHtml(tc.title)}</span>
-${drifted ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 flex items-center gap-1.5" style="background:rgba(245,158,11,0.12);color:#f59e0b;" title="This test case was edited after this run was recorded. Results reflect the steps at run time."><i class="fa-solid fa-triangle-exclamation" style="font-size:8px;"></i> TC changed</span>` : ''}
+${drifted ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 flex items-center gap-1.5" style="background:rgba(245,158,11,0.12);color:#f59e0b;" title="This test case was edited after this run was recorded. Results reflect the snapshot at run time."><i class="fa-solid fa-triangle-exclamation" style="font-size:8px;"></i> TC changed</span>` : ''}
 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ml-auto" style="background:${outcomeBgs[caseOutcome]};color:${outcomeColors[caseOutcome]};">${t(caseOutcome)}</span>
 ${state.sharedView ? '' : `<button class="btn-s text-xs" data-onclick="${actionAttr('viewDoc', tc.id)}" title="View Test Case"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>`}
 </div>
@@ -631,9 +633,13 @@ ${state.sharedView ? '' : `<button class="btn-s text-xs" data-onclick="${actionA
 ${drifted ? `<div class="mb-3 p-3 rounded-lg flex items-center justify-between gap-3 text-xs" style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25);color:var(--tx);">
 <div class="flex items-center gap-2">
 <i class="fa-solid fa-triangle-exclamation text-amber-500 shrink-0"></i>
-<span>Step definitions changed outside this run. Recorded results reflect the snapshot at run time.</span>
+<span>${drift.stepsDrifted ? 'Step definitions changed outside this run. Recorded results reflect the snapshot at run time.' : 'Pre-conditions or test data changed outside this run. Syncing updates them without resetting results.'}</span>
 </div>
 ${!state.sharedView ? `<button type="button" class="btn-s text-xs shrink-0 flex items-center gap-1 font-semibold text-amber-500 hover:text-amber-400" data-onclick="${actionAttr('syncTestRunCaseSnapshot', doc.id, tc.id)}"><i class="fa-solid fa-arrows-rotate" style="font-size:10px;"></i> Sync latest</button>` : ''}
+</div>` : ''}
+${(tcPrecond || tcTestData) ? `<div class="testrun-tc-meta mb-3 p-3 rounded-lg space-y-2.5" style="background:var(--bg2);border:1px solid var(--brd);">
+${tcPrecond ? `<div><p class="text-[10px] font-semibold uppercase tracking-wider mb-1" style="color:var(--tx-m);">${t('tcPrecond')}</p><div class="text-xs leading-relaxed" style="color:var(--tx);white-space:pre-wrap;word-break:break-word;">${escHtml(tcPrecond)}</div></div>` : ''}
+${tcTestData ? `<div><div class="flex items-center justify-between gap-2 mb-1"><p class="text-[10px] font-semibold uppercase tracking-wider" style="color:var(--tx-m);">${t('tcData')}</p><button type="button" class="btn-s px-2 py-0.5 text-[10px]" aria-label="Copy ${t('tcData')}" title="Copy ${t('tcData')}" data-copy-value="${escHtml(tcTestData)}" data-onclick="_copyProp(this)"><i class="fa-regular fa-copy" aria-hidden="true"></i></button></div><pre class="text-xs font-mono leading-relaxed p-2 rounded overflow-x-auto custom-scrollbar m-0" style="background:var(--bg);border:1px solid var(--brd);color:var(--tx);white-space:pre-wrap;word-break:break-word;">${escHtml(tcTestData)}</pre></div>` : ''}
 </div>` : ''}
 ${steps.length === 0 ? `<div class="text-xs" style="color:var(--tx-m);">No steps defined.</div>` :
 steps.map((step, idx) => {

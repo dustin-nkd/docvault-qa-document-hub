@@ -42,8 +42,9 @@ test('dashboard startup excludes the editor runtime and stays within its direct 
     // 1_118_000 for workspace persist race guard, owner-only trash delete, and 128-bit cryptographic share IDs, and
     // 1_130_000 for multi-account history sync and GitHub-style diff compare modal,
     // 1_135_000 for Test Run execution accordion state preservation across step status updates, and
-    // 1_155_000 for Test Run quick-add test cases modal, custom sorting controls, and safe step synchronization with result reset confirmation.
-    assert.ok(bytes <= 1_155_000, `Dashboard direct startup assets exceed 1155 KB: ${bytes} bytes`);
+    // 1_155_000 for Test Run quick-add test cases modal, custom sorting controls, and safe step synchronization with result reset confirmation, and
+    // 1_162_000 for Test Run per-case Pre-conditions & Test Data display, metaSnapshot drift/sync, and copy controls.
+    assert.ok(bytes <= 1_162_000, `Dashboard direct startup assets exceed 1162 KB: ${bytes} bytes`);
 });
 
 test('editor runtime remains offline-capable and is loaded through one shared lazy promise', () => {

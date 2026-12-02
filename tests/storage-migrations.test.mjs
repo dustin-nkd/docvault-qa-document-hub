@@ -318,6 +318,7 @@ test('cleanOrphanedDocReferences strips deleted test case, run, bug, and credent
         runData: {
             targetIds: ['tc-active', 'tc-deleted'],
             snapshot: { 'tc-active': [{ action: 'a' }], 'tc-deleted': [{ action: 'b' }] },
+            metaSnapshot: { 'tc-active': { precond: 'p1', data: 'd1' }, 'tc-deleted': { precond: 'p2', data: 'd2' } },
             results: { 'tc-active': { 0: 'pass' }, 'tc-deleted': { 0: 'fail' } }
         }
     };
@@ -355,9 +356,10 @@ test('cleanOrphanedDocReferences strips deleted test case, run, bug, and credent
     const changed = api.DocStorage.cleanOrphanedDocReferences(docs, deleted);
     assert.equal(changed, true);
 
-    // Test run: targetIds, snapshot, and results pruned
+    // Test run: targetIds, snapshot, metaSnapshot, and results pruned
     assert.deepEqual(run.runData.targetIds, ['tc-active']);
     assert.deepEqual(Object.keys(run.runData.snapshot), ['tc-active']);
+    assert.deepEqual(Object.keys(run.runData.metaSnapshot), ['tc-active']);
     assert.deepEqual(Object.keys(run.runData.results), ['tc-active']);
 
     // Test plan: pruned

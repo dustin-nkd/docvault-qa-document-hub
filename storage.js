@@ -1760,7 +1760,7 @@ const DocStorage = {
             if (!d || typeof d !== 'object') continue;
             if (d.category === 'testrun' && d.runData) {
                 cleanArr(d.runData, 'targetIds');
-                for (const k of ['snapshot', 'results']) {
+                for (const k of ['snapshot', 'metaSnapshot', 'results']) {
                     if (d.runData[k]) {
                         for (const id of Object.keys(d.runData[k])) {
                             if (isOrphan(id)) { delete d.runData[k][id]; changed = true; }

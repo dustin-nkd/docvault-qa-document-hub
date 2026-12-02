@@ -807,3 +807,270 @@ test('Test Run step synchronization: drifted snapshot triggers sync buttons, and
     await vm.runInContext("saveDoc()", ctx.context);
     assert.equal(runUnexecuted.updatedAt, stampAfterFirstSave, 'run.updatedAt NOT bumped when steps are unchanged');
 });
+
+test('Test Run view renders Pre-conditions and Test Data for testcases and apitest, hides empty, supports copy & sharedView, and falls back for legacy runs', () => {
+    const tcFull = {
+        id: 'tc-full',
+        title: 'Verified Login',
+        category: 'testcases',
+        status: 'published',
+        tcData: {
+            precond: 'User is verified <admin>',
+            data: 'email: "qa@example.com"\npass: Secret123!',
+            steps: [{ action: 'Submit login', expected: 'Logs in' }]
+        }
+    };
+    const tcEmpty = {
+        id: 'tc-empty',
+        title: 'Minimal Case',
+        category: 'testcases',
+        status: 'published',
+        tcData: {
+            precond: '   ',
+            data: '',
+            steps: [{ action: 'Click button', expected: 'Works' }]
+        }
+    };
+    const tcApi = {
+        id: 'tc-api',
+        title: 'Create Order API',
+        category: 'apitest',
+        status: 'published',
+        apiTcData: {
+            precond: 'Bearer token issued',
+            method: 'POST',
+            endpoint: '/api/v1/orders',
+            query: [{ key: 'dryRun', value: 'true' }],
+            headers: [{ key: 'X-Role', value: 'qa' }],
+            body: '{"item":1}',
+            steps: [{ action: 'POST /api/v1/orders', expected: '201' }]
+        }
+    };
+    const tcApiEmpty = {
+        id: 'tc-api-empty',
+        title: 'Blank API Case',
+        category: 'apitest',
+        status: 'published',
+        apiTcData: {
+            precond: '',
+            method: 'GET',
+            endpoint: '',
+            steps: [{ action: 'Send', expected: '200' }]
+        }
+    };
+
+    const runWithSnap = {
+        id: 'run-meta-1',
+        title: 'Meta Snapshot Run',
+        category: 'testrun',
+        status: 'published',
+        runData: {
+            targetIds: ['tc-full', 'tc-empty', 'tc-api', 'tc-api-empty'],
+            snapshot: {
+                'tc-full': [{ action: 'Submit login', expected: 'Logs in' }],
+                'tc-empty': [{ action: 'Click button', expected: 'Works' }],
+                'tc-api': [{ action: 'POST /api/v1/orders', expected: '201' }],
+                'tc-api-empty': [{ action: 'Send', expected: '200' }]
+            },
+            metaSnapshot: {
+                'tc-full': { precond: 'Snap precond <1>', data: 'snap: "val"' },
+                'tc-empty': { precond: '', data: '' },
+                'tc-api': { precond: 'Bearer token issued', data: 'POST /api/v1/orders\nQuery: dryRun=true\nHeaders: X-Role=qa\nBody: {"item":1}' },
+                'tc-api-empty': { precond: '', data: '' }
+            },
+            results: {}
+        }
+    };
+    // Simulate tcFull edited after run creation? No — keep matching for this render test,
+    // and test drift separately below. Align snap with tcFull for clean render check:
+    runWithSnap.runData.metaSnapshot['tc-full'] = {
+        precond: 'User is verified <admin>',
+        data: 'email: "qa@example.com"\npass: Secret123!'
+    };
+
+    const ctx = createTestRunViewerContext([tcFull, tcEmpty, tcApi, tcApiEmpty, runWithSnap]);
+    const html = ctx.render(runWithSnap);
+
+    // Escaped precond & test data + copy button rendered for tc-full
+    assert.ok(html.includes('User is verified &lt;admin&gt;'), 'escapes and renders test case pre-conditions');
+    assert.ok(html.includes('email: &quot;qa@example.com&quot;\npass: Secret123!'), 'escapes and renders test data');
+    assert.ok(html.includes('data-copy-value="email: &quot;qa@example.com&quot;\npass: Secret123!"'), 'renders escaped copy payload');
+    assert.ok(html.includes('data-onclick="_copyProp(this)"'), 'renders copy action button');
+    assert.ok(!html.includes('TC changed'), 'does not show drift when snapshot & metaSnapshot match live');
+
+    // Empty cases do not render metadata blocks
+    const emptyCard = html.split('id="testrun-tc-tc-empty"')[1].split('</details>')[0];
+    assert.ok(!emptyCard.includes('testrun-tc-meta'), 'hides metadata block when both precond and data are empty');
+    const apiEmptyCard = html.split('id="testrun-tc-tc-api-empty"')[1].split('</details>')[0];
+    assert.ok(!apiEmptyCard.includes('testrun-tc-meta'), 'hides metadata block for apitest without precond or request details');
+
+    // apitest renders precond and summarized request data
+    const apiCard = html.split('id="testrun-tc-tc-api"')[1].split('</details>')[0];
+    assert.ok(apiCard.includes('Bearer token issued'), 'renders apitest pre-conditions');
+    assert.ok(apiCard.includes('POST /api/v1/orders'), 'renders apitest method & endpoint');
+    assert.ok(apiCard.includes('Query: dryRun=true'), 'renders apitest query summary');
+    assert.ok(apiCard.includes('Headers: X-Role=qa'), 'renders apitest headers summary');
+    assert.ok(apiCard.includes('Body: {&quot;item&quot;:1}'), 'renders apitest body summary');
+
+    // Shared view also renders Pre-conditions & Test Data
+    const sharedHtml = ctx.render(runWithSnap, true);
+    assert.ok(sharedHtml.includes('User is verified &lt;admin&gt;'), 'sharedView renders pre-conditions');
+    assert.ok(sharedHtml.includes('data-onclick="_copyProp(this)"'), 'sharedView preserves Test Data copy button');
+
+    // Legacy run without metaSnapshot falls back to live tcData and never shows false drift
+    const legacyRun = {
+        id: 'run-legacy',
+        title: 'Legacy Run',
+        category: 'testrun',
+        status: 'published',
+        runData: {
+            targetIds: ['tc-full'],
+            snapshot: { 'tc-full': [{ action: 'Submit login', expected: 'Logs in' }] },
+            results: { 'tc-full': { 0: 'pass' } }
+        }
+    };
+    const legacyHtml = ctx.render(legacyRun, false);
+    assert.ok(legacyHtml.includes('User is verified &lt;admin&gt;'), 'legacy run falls back to live precond');
+    assert.ok(legacyHtml.includes('Secret123!'), 'legacy run falls back to live test data');
+    assert.ok(!legacyHtml.includes('TC changed'), 'legacy run without metaSnapshot is not marked drifted');
+});
+
+test('Test Run metaSnapshot captures on quick-add/re-run/save and smart-syncs metadata drift without resetting step results', async () => {
+    const tc1 = {
+        id: 'tc-1',
+        title: 'Login Flow',
+        category: 'testcases',
+        status: 'published',
+        tcData: {
+            precond: 'Updated precond',
+            data: 'user: new_qa',
+            steps: [{ action: 'Login', expected: 'Dashboard' }]
+        }
+    };
+    const tc2 = {
+        id: 'tc-2',
+        title: 'Profile Flow',
+        category: 'testcases',
+        status: 'published',
+        tcData: {
+            precond: 'Logged in',
+            data: 'bio: hello',
+            steps: [{ action: 'Open profile', expected: 'Shows bio' }]
+        }
+    };
+    const runExecuted = {
+        id: 'run-exec',
+        title: 'Executed Run',
+        category: 'testrun',
+        status: 'published',
+        runData: {
+            targetIds: ['tc-1'],
+            snapshot: { 'tc-1': [{ action: 'Login', expected: 'Dashboard' }] },
+            metaSnapshot: { 'tc-1': { precond: 'Old precond', data: 'user: old_qa' } },
+            results: { 'tc-1': { 0: 'pass', note: 'Passed on old data' } }
+        }
+    };
+    const runUnexecuted = {
+        id: 'run-unexec',
+        title: 'Unexecuted Run',
+        category: 'testrun',
+        status: 'published',
+        runData: {
+            targetIds: ['tc-1'],
+            snapshot: { 'tc-1': [{ action: 'Login', expected: 'Dashboard' }] },
+            metaSnapshot: { 'tc-1': { precond: 'Old precond', data: 'user: old_qa' } },
+            results: {}
+        }
+    };
+
+    const ctx = createTestRunViewerContext([tc1, tc2, runExecuted, runUnexecuted]);
+    ctx.context.viewDoc = () => {};
+
+    // 1. Metadata-only drift renders snapshot values, TC changed badge, and non-resetting message
+    const html = ctx.render(runExecuted);
+    assert.ok(html.includes('Old precond'), 'executed run displays snapshotted precond until synced');
+    assert.ok(html.includes('user: old_qa'), 'executed run displays snapshotted test data until synced');
+    assert.ok(html.includes('TC changed'), 'metadata drift triggers TC changed badge');
+    assert.ok(html.includes('without resetting results'), 'explains metadata sync preserves recorded results');
+
+    // 2. Smart single sync updates metaSnapshot WITHOUT opening reset modal or clearing results
+    ctx.context._modalHtml = null;
+    await vm.runInContext("window.syncTestRunCaseSnapshot('run-exec', 'tc-1')", ctx.context);
+    assert.equal(ctx.context._modalHtml, null, 'does not prompt reset modal when only metadata changed');
+    assert.equal(runExecuted.runData.metaSnapshot['tc-1'].precond, 'Updated precond');
+    assert.equal(runExecuted.runData.metaSnapshot['tc-1'].data, 'user: new_qa');
+    assert.equal(runExecuted.runData.results['tc-1'][0], 'pass', 'preserves recorded step result');
+    assert.equal(runExecuted.runData.results['tc-1'].note, 'Passed on old data', 'preserves execution note');
+
+    // 3. Quick-add captures metaSnapshot for newly added case
+    ctx.context.document.querySelectorAll = (sel) => sel === '.quick-add-tc-cb:checked' ? [{ value: 'tc-2' }] : [];
+    await vm.runInContext("window.confirmQuickAddTestCases('run-exec')", ctx.context);
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(runExecuted.runData.metaSnapshot['tc-2'])),
+        { precond: 'Logged in', data: 'bio: hello' },
+        'confirmQuickAddTestCases captures metaSnapshot'
+    );
+
+    // 4. Re-run captures fresh metaSnapshot
+    await vm.runInContext("window.rerunTestRun('run-exec')", ctx.context);
+    const clonedRun = vm.runInContext("documents.find(d => d.id !== 'run-exec' && d.id !== 'run-unexec' && d.category === 'testrun')", ctx.context);
+    assert.ok(clonedRun, 'rerunTestRun created a new run');
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(clonedRun.runData.metaSnapshot['tc-1'])),
+        { precond: 'Updated precond', data: 'user: new_qa' },
+        'rerunTestRun captures metaSnapshot'
+    );
+
+    // 5. Auto-sync via saveDoc updates metaSnapshot on unexecuted runs without touching executed runs
+    runUnexecuted.updatedAt = 1000;
+    const mockEls = {
+        'ed-title': { value: 'Login Flow', trim: () => 'Login Flow' },
+        'ed-subfolder': { value: '', trim: () => '' },
+        'ed-cat': { value: 'testcases' },
+        'ed-status': { value: 'published' },
+        'ed-tc-module': { value: '' },
+        'ed-tc-precond': { value: 'Live Edited Precond' },
+        'ed-tc-data': { value: 'user: live_qa' }
+    };
+    ctx.context.document.getElementById = (id) => mockEls[id] || null;
+    ctx.context.document.querySelectorAll = (sel) => sel === '.tc-step-row' ? [{
+        querySelector: (sub) => sub === '.tc-step-action' ? { value: 'Login', trim: () => 'Login' } : { value: 'Dashboard', trim: () => 'Dashboard' }
+    }] : [];
+    ctx.context.getEditorMarkdown = () => '';
+    vm.runInContext("state.editingDoc = documents.find(d => d.id === 'tc-1');", ctx.context);
+    await vm.runInContext("saveDoc()", ctx.context);
+
+    assert.equal(runUnexecuted.runData.metaSnapshot['tc-1'].precond, 'Live Edited Precond', 'auto-syncs unexecuted run precond');
+    assert.equal(runUnexecuted.runData.metaSnapshot['tc-1'].data, 'user: live_qa', 'auto-syncs unexecuted run test data');
+    assert.notEqual(runUnexecuted.updatedAt, 1000, 'bumps updatedAt when metaSnapshot auto-syncs');
+    assert.equal(runExecuted.runData.metaSnapshot['tc-1'].precond, 'Updated precond', 'executed run metaSnapshot stays frozen');
+
+    // 6. syncAllTestRunCaseSnapshots handles metadata-only drift without clearing results
+    runExecuted.runData.metaSnapshot['tc-1'] = { precond: 'Stale precond', data: 'user: stale' };
+    ctx.context._modalHtml = null;
+    await vm.runInContext("window.syncAllTestRunCaseSnapshots('run-exec')", ctx.context);
+    assert.equal(ctx.context._modalHtml, null, 'syncAll does not prompt reset modal when only metadata drifted');
+    assert.equal(runExecuted.runData.metaSnapshot['tc-1'].precond, 'Live Edited Precond');
+    assert.equal(runExecuted.runData.results['tc-1'][0], 'pass', 'syncAll preserves step results on metadata-only drift');
+
+    // 7. saveDoc for cat=testrun captures metaSnapshot alongside snapshot
+    const runCreateEls = {
+        'ed-title': { value: 'Saved Run', trim: () => 'Saved Run' },
+        'ed-subfolder': { value: '', trim: () => '' },
+        'ed-cat': { value: 'testrun' },
+        'ed-status': { value: 'draft' },
+        'ed-run-env': { value: 'Staging', trim: () => 'Staging' },
+        'ed-run-regression': { checked: false }
+    };
+    ctx.context.document.getElementById = (id) => runCreateEls[id] || null;
+    ctx.context.document.querySelectorAll = (sel) => sel === '.testrun-tc-cb:checked' ? [{ value: 'tc-1' }] : [];
+    vm.runInContext("state.editingDoc = null;", ctx.context);
+    await vm.runInContext("saveDoc()", ctx.context);
+    const savedRun = vm.runInContext("documents.find(d => d.title === 'Saved Run')", ctx.context);
+    assert.ok(savedRun, 'new testrun saved');
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(savedRun.runData.metaSnapshot['tc-1'])),
+        { precond: 'Live Edited Precond', data: 'user: live_qa' },
+        'saveDoc(testrun) captures metaSnapshot'
+    );
+});
