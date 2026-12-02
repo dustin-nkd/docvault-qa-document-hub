@@ -366,6 +366,7 @@ window.confirmQuickAddTestCases = async function(runDocId) {
     if (!runDoc.runData) runDoc.runData = { targetIds: [] };
     if (!Array.isArray(runDoc.runData.targetIds)) runDoc.runData.targetIds = [];
     if (!runDoc.runData.snapshot) runDoc.runData.snapshot = {};
+    if (!runDoc.runData.metaSnapshot) runDoc.runData.metaSnapshot = {};
     let addedCount = 0;
     selected.forEach(tcId => {
         if (!runDoc.runData.targetIds.includes(tcId)) {
@@ -374,6 +375,7 @@ window.confirmQuickAddTestCases = async function(runDocId) {
                 runDoc.runData.targetIds.push(tcId);
                 const steps = tc?.category === 'apitest' ? (tc.apiTcData?.steps || []) : (tc?.tcData?.steps || []);
                 runDoc.runData.snapshot[tcId] = steps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
+                runDoc.runData.metaSnapshot[tcId] = _liveCaseMeta(tc);
                 addedCount++;
             }
         }
@@ -395,23 +397,28 @@ window.syncTestRunCaseSnapshot = async function(runDocId, tcId) {
 
     const res = run.runData.results?.[tcId] || {};
     const hasRecorded = Object.keys(res).length > 0;
+    const drift = _caseDriftStatus(run, tc);
+    const resetResults = hasRecorded && drift.stepsDrifted;
 
     const doSync = async () => {
         if (!run.runData.snapshot) run.runData.snapshot = {};
-        const steps = tc?.category === 'apitest' ? (tc.apiTcData?.steps || []) : (tc?.tcData?.steps || []);
-        run.runData.snapshot[tcId] = steps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
-        if (hasRecorded && run.runData.results) {
-            delete run.runData.results[tcId];
+        if (!run.runData.metaSnapshot) run.runData.metaSnapshot = {};
+        if (drift.stepsDrifted || !run.runData.snapshot[tcId]) {
+            const steps = tc?.category === 'apitest' ? (tc.apiTcData?.steps || []) : (tc?.tcData?.steps || []);
+            run.runData.snapshot[tcId] = steps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
         }
+        run.runData.metaSnapshot[tcId] = _liveCaseMeta(tc);
+        if (resetResults && run.runData.results) delete run.runData.results[tcId];
         run.updatedAt = Date.now();
         if (state.editingDoc?.id === runDocId) state.editingDoc = { ...run };
-        if (hasRecorded) closeModal();
+        if (resetResults) closeModal();
         await persist();
         renderContent();
-        toast(`Synced "${tc.title}" with latest steps${hasRecorded ? ' (recorded results reset)' : ''}.`, 'success');
+        const detail = resetResults ? 'steps (recorded results reset)' : (drift.stepsDrifted ? 'steps' : 'pre-conditions & test data');
+        toast(`Synced "${tc.title}" with latest ${detail}.`, 'success');
     };
 
-    if (hasRecorded) {
+    if (resetResults) {
         showModal(`
             <div class="p-2 space-y-4">
                 <div class="flex items-center gap-2 text-amber-500 font-heading font-bold text-base">
@@ -442,37 +449,37 @@ window.syncAllTestRunCaseSnapshots = async function(runDocId) {
 
     const targetIds = run.runData.targetIds || [];
     const targets = documents.filter(d => targetIds.includes(d.id) && (d.category === 'testcases' || d.category === 'apitest') && d.status !== 'deleted');
-    const norm = steps => (steps || []).map(s => ({ action: s.action || '', expected: s.expected || '' }));
-    const isDrifted = tc => !!run.runData?.snapshot?.[tc.id]
-        && JSON.stringify(norm(run.runData.snapshot[tc.id])) !== JSON.stringify(norm(_liveCaseSteps(tc)));
-    const driftedTargets = targets.filter(isDrifted);
+    const driftedEntries = targets.map(tc => ({ tc, drift: _caseDriftStatus(run, tc) })).filter(x => x.drift.anyDrifted);
 
-    if (driftedTargets.length === 0) {
+    if (driftedEntries.length === 0) {
         toast('All test cases in this run are already up to date.', 'info');
         return;
     }
 
-    const anyRecorded = driftedTargets.some(tc => Object.keys(run.runData.results?.[tc.id] || {}).length > 0);
+    const resetTargets = driftedEntries.filter(x => x.drift.stepsDrifted && Object.keys(run.runData.results?.[x.tc.id] || {}).length > 0);
+    const anyReset = resetTargets.length > 0;
 
     const doSyncAll = async () => {
+        if (!run.runData.metaSnapshot) run.runData.metaSnapshot = {};
         let count = 0;
-        driftedTargets.forEach(tc => {
-            const steps = tc?.category === 'apitest' ? (tc.apiTcData?.steps || []) : (tc?.tcData?.steps || []);
-            run.runData.snapshot[tc.id] = steps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
-            if (run.runData.results?.[tc.id]) {
-                delete run.runData.results[tc.id];
+        driftedEntries.forEach(({ tc, drift }) => {
+            if (drift.stepsDrifted || !run.runData.snapshot[tc.id]) {
+                const steps = tc?.category === 'apitest' ? (tc.apiTcData?.steps || []) : (tc?.tcData?.steps || []);
+                run.runData.snapshot[tc.id] = steps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
+                if (drift.stepsDrifted && run.runData.results?.[tc.id]) delete run.runData.results[tc.id];
             }
+            run.runData.metaSnapshot[tc.id] = _liveCaseMeta(tc);
             count++;
         });
         run.updatedAt = Date.now();
         if (state.editingDoc?.id === runDocId) state.editingDoc = { ...run };
-        if (anyRecorded) closeModal();
+        if (anyReset) closeModal();
         await persist();
         renderContent();
-        toast(`Synced ${count} changed test case${count !== 1 ? 's' : ''} with latest steps.`, 'success');
+        toast(`Synced ${count} changed test case${count !== 1 ? 's' : ''} with latest definitions.`, 'success');
     };
 
-    if (anyRecorded) {
+    if (anyReset) {
         showModal(`
             <div class="p-2 space-y-4">
                 <div class="flex items-center gap-2 text-amber-500 font-heading font-bold text-base">
@@ -480,11 +487,11 @@ window.syncAllTestRunCaseSnapshots = async function(runDocId) {
                     <span>Reset Results and Sync All Changed Cases?</span>
                 </div>
                 <p class="text-sm leading-relaxed" style="color:var(--tx-m);">
-                    ${driftedTargets.length} test case${driftedTargets.length !== 1 ? 's have' : ' has'} modified step definitions outside this run. Syncing will reset recorded results for these changed cases to prevent result misalignment.
+                    ${resetTargets.length} test case${resetTargets.length !== 1 ? 's have' : ' has'} modified step definitions outside this run. Syncing will reset recorded results for those cases to prevent result misalignment.
                 </p>
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" class="btn-s" data-onclick="closeModal()">Cancel</button>
-                    <button type="button" class="btn-p bg-amber-600 hover:bg-amber-700 text-white" id="btn-confirm-sync-all">Reset &amp; Sync All (${driftedTargets.length})</button>
+                    <button type="button" class="btn-p bg-amber-600 hover:bg-amber-700 text-white" id="btn-confirm-sync-all">Reset &amp; Sync All (${driftedEntries.length})</button>
                 </div>
             </div>
         `);
@@ -495,7 +502,7 @@ window.syncAllTestRunCaseSnapshots = async function(runDocId) {
     }
 };
 
-// Snapshot test case step definitions so recorded results remain aligned.
+// Snapshot test case step definitions and metadata so run context stays accurate.
 function _buildRunSnapshot(targetIds) {
     const snapshot = {};
     targetIds.forEach(id => {
@@ -506,6 +513,16 @@ function _buildRunSnapshot(targetIds) {
         }
     });
     return snapshot;
+}
+
+function _buildRunMetaSnapshot(targetIds) {
+    const metaSnapshot = {};
+    if (typeof _liveCaseMeta !== 'function') return metaSnapshot;
+    targetIds.forEach(id => {
+        const tc = documents.find(d => d.id === id);
+        if (tc) metaSnapshot[id] = _liveCaseMeta(tc);
+    });
+    return metaSnapshot;
 }
 
 // Start a fresh cycle execution of test run with latest step snapshots.
@@ -528,7 +545,7 @@ window.rerunTestRun = async function(runId) {
         tags: [...(orig.tags || [])], favorite: false,
         // Carry the decision forward only when the original made one -- otherwise
         // leave it unset so the copied title still drives the legacy heuristic.
-        runData: { targetIds, results: {}, snapshot: _buildRunSnapshot(targetIds), environment: orig.runData?.environment || '', cycleId,
+        runData: { targetIds, results: {}, snapshot: _buildRunSnapshot(targetIds), metaSnapshot: _buildRunMetaSnapshot(targetIds), environment: orig.runData?.environment || '', cycleId,
             ...(typeof orig.runData?.isRegression === 'boolean' ? { isRegression: orig.runData.isRegression } : {}) },
         createdAt: Date.now(), updatedAt: Date.now()
     };
@@ -775,14 +792,15 @@ ${respMd ? respMd : ''}`;
         const targetIds = Array.from(checkboxes).map(cb => cb.value);
         const environment = document.getElementById('ed-run-env')?.value.trim() || '';
         const existingResults = (state.editingDoc && state.editingDoc.runData && state.editingDoc.runData.results) ? state.editingDoc.runData.results : {};
-        // Re-saving the run refreshes the snapshot to the test cases' current steps.
+        // Re-saving the run refreshes snapshots to the test cases' current definitions.
         const snapshot = _buildRunSnapshot(targetIds);
+        const metaSnapshot = _buildRunMetaSnapshot(targetIds);
         // Preserve cycle membership (B2) across edits of an existing run.
         const cycleId = state.editingDoc?.runData?.cycleId;
         // Explicit from here on: saving a run records the decision instead of
         // leaving Coverage & Impact to infer it from the title.
         const isRegression = !!document.getElementById('ed-run-regression')?.checked;
-        runData = { targetIds, results: existingResults, snapshot, environment, cycleId, isRegression };
+        runData = { targetIds, results: existingResults, snapshot, metaSnapshot, environment, cycleId, isRegression };
     } else if (cat === 'testplan') {
         const linkedTCs = Array.from(document.querySelectorAll('.tp-tc-cb:checked')).map(cb => cb.value);
         const linkedRuns = Array.from(document.querySelectorAll('.tp-run-cb:checked')).map(cb => cb.value);
@@ -881,17 +899,25 @@ ${respMd ? respMd : ''}`;
             const savedDocId = documents[idx].id;
             const liveSteps = (cat === 'apitest' ? apiTcData?.steps : tcData?.steps) || [];
             const normalizedNewSnap = liveSteps.map(s => ({ action: s.action || '', expected: s.expected || '' }));
+            const hasMetaHelpers = typeof _liveCaseMeta === 'function' && typeof _normCaseMeta === 'function';
+            const normalizedNewMeta = hasMetaHelpers ? _liveCaseMeta(documents[idx]) : null;
             documents.forEach(d => {
                 if (d.category === 'testrun' && d.status !== 'deleted' && d.runData?.targetIds?.includes(savedDocId)) {
                     const res = d.runData.results?.[savedDocId] || {};
-                    const hasExecuted = Object.keys(res).length > 0;
-                    if (!hasExecuted) {
+                    if (Object.keys(res).length === 0) {
                         const currentSnap = d.runData.snapshot?.[savedDocId] || [];
+                        const currentMeta = d.runData.metaSnapshot?.[savedDocId];
+                        let runChanged = false;
                         if (JSON.stringify(currentSnap) !== JSON.stringify(normalizedNewSnap)) {
                             if (!d.runData.snapshot) d.runData.snapshot = {};
                             d.runData.snapshot[savedDocId] = normalizedNewSnap.map(s => ({ ...s }));
-                            d.updatedAt = Date.now();
+                            runChanged = true;
                         }
+                        if (hasMetaHelpers && currentMeta && JSON.stringify(_normCaseMeta(currentMeta)) !== JSON.stringify(normalizedNewMeta)) {
+                            d.runData.metaSnapshot[savedDocId] = { ...normalizedNewMeta };
+                            runChanged = true;
+                        }
+                        if (runChanged) d.updatedAt = Date.now();
                     }
                 }
             });

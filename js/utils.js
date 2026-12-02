@@ -407,3 +407,55 @@ function generateSecureShareId() {
     }
     return 'sh_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
 }
+
+function _formatApiTestMetaData(apiTc) {
+    if (!apiTc || typeof apiTc !== 'object') return '';
+    const formatRows = (label, list) => {
+        const rows = (Array.isArray(list) ? list : []).filter(r => r && String(r.key || '').trim());
+        if (!rows.length) return '';
+        return `${label}: ${rows.map(r => `${String(r.key).trim()}=${String(r.value || '').trim() || '—'}`).join(', ')}`;
+    };
+    const endpoint = String(apiTc.endpoint || '').trim();
+    const pathLine = formatRows('Path', apiTc.pathParams);
+    const queryLine = formatRows('Query', apiTc.query);
+    const headerLine = formatRows('Headers', apiTc.headers);
+    const body = String(apiTc.body || '').trim();
+    const bodyLine = body ? `Body: ${body}` : '';
+    const details = [pathLine, queryLine, headerLine, bodyLine].filter(Boolean);
+    if (!endpoint && !details.length) return '';
+    const method = String(apiTc.method || 'GET').trim().toUpperCase() || 'GET';
+    return [`${method} ${endpoint || '/'}`, ...details].join('\n');
+}
+
+function _liveCaseMeta(tc) {
+    if (!tc) return { precond: '', data: '' };
+    if (tc.category === 'apitest') {
+        return {
+            precond: String(tc.apiTcData?.precond || '').trim(),
+            data: _formatApiTestMetaData(tc.apiTcData)
+        };
+    }
+    return {
+        precond: String(tc.tcData?.precond || '').trim(),
+        data: String(tc.tcData?.data || '').trim()
+    };
+}
+
+function _normCaseSteps(steps) {
+    return (Array.isArray(steps) ? steps : []).map(s => ({ action: s?.action || '', expected: s?.expected || '' }));
+}
+
+function _normCaseMeta(meta) {
+    return { precond: String(meta?.precond || '').trim(), data: String(meta?.data || '').trim() };
+}
+
+function _caseDriftStatus(run, tc, liveSteps) {
+    const snapSteps = run?.runData?.snapshot?.[tc?.id];
+    const snapMeta = run?.runData?.metaSnapshot?.[tc?.id];
+    const currentSteps = liveSteps !== undefined
+        ? liveSteps
+        : (tc?.category === 'apitest' ? tc.apiTcData?.steps : tc?.tcData?.steps);
+    const stepsDrifted = !!snapSteps && JSON.stringify(_normCaseSteps(snapSteps)) !== JSON.stringify(_normCaseSteps(currentSteps));
+    const metaDrifted = !!snapMeta && JSON.stringify(_normCaseMeta(snapMeta)) !== JSON.stringify(_normCaseMeta(_liveCaseMeta(tc)));
+    return { stepsDrifted, metaDrifted, anyDrifted: stepsDrifted || metaDrifted };
+}
