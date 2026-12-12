@@ -324,8 +324,14 @@ test('Test Run view: run with no targets renders No test cases selected and zero
     const ctx = createTestRunViewerContext([run], false);
     const html = ctx.render(run, false);
     assert.ok(html.includes('No test cases selected.'), 'renders "No test cases selected."');
+    assert.ok(html.includes('id="btn-quick-add-tc"'), 'owner empty run renders Add Test Case');
+    assert.ok(html.includes("openQuickAddTestRunCaseModal"), 'empty run add button opens the quick-add modal');
     assert.ok(!html.includes('testrun-toggle-all'), 'zero-targets run must not render toggle button');
     assert.ok(!html.includes('id="testrun-cases"'), 'zero-targets run must not render testrun-cases container');
+    const htmlShared = ctx.render(run, true);
+    assert.ok(htmlShared.includes('No test cases selected.'), 'shared empty run still explains there are no cases');
+    assert.ok(!htmlShared.includes('btn-quick-add-tc'), 'shared empty run omits Add Test Case');
+    assert.ok(!htmlShared.includes('openQuickAddTestRunCaseModal'), 'shared empty run does not expose quick add');
     assert.ok(html.includes('Progress (0 cases)'), 'renders Progress (0 cases)');
     assert.match(html, /#10b981[^>]*>\s*0\s*<\/div>/, 'Pass box is 0');
     assert.match(html, /#ef4444[^>]*>\s*0\s*<\/div>/, 'Fail box is 0');

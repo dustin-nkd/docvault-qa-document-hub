@@ -75,13 +75,13 @@ function createCollabSharesContext(customGlobals = {}) {
     return sandbox;
 }
 
-test('Shell contracts: events.js loads collab-shares, sw.js caches it in v91, and budgets hold', () => {
+test('Shell contracts: events.js loads collab-shares, sw.js caches it in v92, and budgets hold', () => {
     const events = read('js/events.js');
     assert.match(events, /'collab-shares'/);
     assert.ok(events.indexOf("'collab-shares'") < events.indexOf('CollabBootstrap?.start'));
 
     const sw = read('sw.js');
-    assert.match(sw, /const SW_VERSION = 'v91'/);
+    assert.match(sw, /const SW_VERSION = 'v92'/);
     assert.match(sw, /'\.\/js\/collab-shares\.js'/);
 
     const sharesLines = read('js/collab-shares.js').split('\n').length;
