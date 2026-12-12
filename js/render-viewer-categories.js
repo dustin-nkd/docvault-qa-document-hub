@@ -560,8 +560,11 @@ ${hasNotes ? `<div class="${(allProps.length || hasCreds) ? 'mt-5' : ''}">
     </div>
     `;
 
+    const quickAddBtn = !state.sharedView
+        ? `<button type="button" id="btn-quick-add-tc" class="btn-s text-xs flex items-center gap-1.5" data-onclick="${actionAttr('openQuickAddTestRunCaseModal', doc.id)}" title="Quickly add test cases without editing document"><i class="fa-solid fa-plus" style="font-size:11px;"></i> Add Test Case</button>`
+        : '';
     if (targets.length === 0) {
-        html += `<div class="space-y-4"><div class="text-center text-sm py-4" style="color:var(--tx-d);">No test cases selected.</div></div>`;
+        html += `<div class="space-y-4">${quickAddBtn ? `<div class="flex justify-end mb-3">${quickAddBtn}</div>` : ''}<div class="text-center text-sm py-4" style="color:var(--tx-d);">No test cases selected.</div></div>`;
     } else {
         const stepBtnDefs = [
             ['pass', 'bg-emerald-500 text-white', 'fa-check', 'Pass', true],
@@ -598,7 +601,7 @@ ${sortSelectHtml}
 ${!state.sharedView && driftedCount > 0 ? `<button type="button" id="btn-sync-all-tc" class="btn-s text-xs flex items-center gap-1.5 text-amber-500 hover:text-amber-400" data-onclick="${actionAttr('syncAllTestRunCaseSnapshots', doc.id)}" title="Sync all changed test case steps with latest definitions"><i class="fa-solid fa-arrows-rotate" style="font-size:11px;"></i> Sync All (${driftedCount})</button>` : ''}
 </div>
 <div class="flex items-center gap-2 ml-auto">
-${!state.sharedView ? `<button type="button" id="btn-quick-add-tc" class="btn-s text-xs flex items-center gap-1.5" data-onclick="${actionAttr('openQuickAddTestRunCaseModal', doc.id)}" title="Quickly add test cases without editing document"><i class="fa-solid fa-plus" style="font-size:11px;"></i> Add Test Case</button>` : ''}
+${quickAddBtn}
 <button type="button" id="testrun-toggle-all" class="btn-s text-xs flex items-center gap-1.5" data-onclick="toggleAllTestRunCases()">
 <i id="testrun-toggle-all-icon" class="fa-solid ${allCollapsed ? 'fa-chevron-down' : 'fa-chevron-up'}" style="font-size:11px;" aria-hidden="true"></i>
 <span id="testrun-toggle-all-label">${allCollapsed ? 'Expand all' : 'Collapse all'}</span>
